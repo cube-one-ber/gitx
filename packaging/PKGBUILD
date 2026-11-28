@@ -1,6 +1,6 @@
 # Generate packaging/PKGBUILD and its local source archive with source.sh.
 pkgname=gitx
-pkgver=0.1.0.r23.g7a979e0971f3
+pkgver=0.1.0.r25.gffb458c31a27
 pkgrel=1
 pkgdesc='Visibility-domain VCS with native secrets, lock-free workspaces, stacked diffs, and GitHub-compatible Git colocation'
 arch=('x86_64')
@@ -11,7 +11,7 @@ optdepends=('fuse3: mount lazy FUSE workspaces with gitx ws mount')
 makedepends=('cargo' 'protobuf' 'pkgconf')
 options=('!lto')
 source=('gitx-source.tar.gz')
-sha256sums=('e2886c44fa45f003aa5b9da56ca11aa2a9d32220297fb07de276c897a9f0e30a')
+sha256sums=('752bdef772616d218759100bc8b23903d6aee325d1c02b6697926d3d8ed7c1a1')
 
 prepare() {
   cd "$srcdir/gitx"
