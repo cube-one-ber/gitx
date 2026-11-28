@@ -230,6 +230,9 @@ enum Commands {
         /// Webhook URL notified via durable outbox on every atomic land/revert (repeatable)
         #[arg(long = "webhook-url")]
         webhook_urls: Vec<String>,
+        /// Shared HMAC-SHA256 secret for verifying incoming GitHub webhooks (`POST /v1/webhooks/github`)
+        #[arg(long)]
+        github_webhook_secret: Option<String>,
         /// Optional shell/agent conflict-resolver command invoked by the batched merge queue
         #[arg(long)]
         conflict_resolver_cmd: Option<String>,
@@ -248,6 +251,13 @@ enum Commands {
     Mirror {
         #[command(subcommand)]
         action: MirrorAction,
+    },
+
+    /// Native GitHub integration (auth, clone, ACL-filtered sync, PRs, stacked PRs, and CI checks)
+    #[command(visible_alias = "gh")]
+    Github {
+        #[command(subcommand)]
+        action: GithubAction,
     },
 
     /// Start the JSON-RPC 2.0 Model Context Protocol (MCP) server over stdin/stdout
@@ -561,9 +571,264 @@ enum MirrorAction {
         /// Comma-separated visibility domains to mirror (default: public)
         #[arg(long, default_value = "public")]
         domains: String,
-        /// Branch name to mirror
-        #[arg(long, default_value = "master")]
-        branch: String,
+        /// Branch name to mirror (defaults to repository default branch)
+        #[arg(long)]
+        branch: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum GithubAction {
+    /// Show detected GitHub repo, colocated sync state, tracked GitX PRs, and open PRs
+    Status {
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// Git remote name to inspect (default: origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// GitHub REST API base URL override (or set GITHUB_API_URL)
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub personal access token override (or set GITHUB_TOKEN / GH_TOKEN)
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// Verify or save GitHub authentication and repository connection settings
+    Auth {
+        /// GitHub personal access token (or set GITHUB_TOKEN / GH_TOKEN)
+        #[arg(long)]
+        token: Option<String>,
+        /// GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// Git remote name (default: origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// GitHub REST API base URL override (e.g. GitHub Enterprise)
+        #[arg(long)]
+        api_url: Option<String>,
+        /// Persist configuration in `.gitx/github.json` (0600 permissions when storing token)
+        #[arg(long)]
+        save: bool,
+    },
+    /// Clone a GitHub repository and initialize colocated GitX + Git in one step
+    Clone {
+        /// GitHub repository (`owner/repo`, HTTPS/SSH URL, or local bare path)
+        repo: String,
+        /// Optional target directory (defaults to repo name)
+        dir: Option<PathBuf>,
+        /// Limit how many recent Git commits to import during colocated init
+        #[arg(long)]
+        depth: Option<usize>,
+        /// Explicit GitHub `owner/repo` metadata when cloning from a custom/local URL
+        #[arg(long = "github-repo")]
+        github_repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token to save for this repo
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// Bidirectional ACL-filtered sync with GitHub (incremental pull + SHA-preserving push)
+    Sync {
+        /// Git remote name (default: origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Branch name to sync (defaults to repository default branch)
+        #[arg(long)]
+        branch: Option<String>,
+        /// Comma-separated visibility domains to project (default: public)
+        #[arg(long, default_value = "public")]
+        domains: String,
+        /// Only push local public commits to GitHub
+        #[arg(long, conflicts_with = "pull")]
+        push: bool,
+        /// Only fetch and incrementally import upstream GitHub commits into GitX
+        #[arg(long, conflicts_with = "push")]
+        pull: bool,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// Manage GitHub Pull Requests directly from GitX
+    Pr {
+        #[command(subcommand)]
+        action: GithubPrAction,
+    },
+    /// Submit and update GitX stacked diffs as chained GitHub Pull Requests
+    Stack {
+        #[command(subcommand)]
+        action: GithubStackAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum GithubPrAction {
+    /// List GitHub Pull Requests
+    List {
+        /// Filter by state (`open`, `closed`, `all`)
+        #[arg(long, default_value = "open")]
+        state: String,
+        /// Filter by base branch
+        #[arg(long)]
+        base: Option<String>,
+        /// Output raw JSON
+        #[arg(long)]
+        json: bool,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token override
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// View a GitHub Pull Request with reviews, comments, and CI checks
+    View {
+        /// Pull Request number
+        number: u64,
+        /// Output raw JSON
+        #[arg(long)]
+        json: bool,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token override
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// Project public domain, push branch, and open a GitHub Pull Request for `@`
+    Create {
+        /// Pull Request title (defaults to first line of `@` description)
+        #[arg(short = 't', long)]
+        title: Option<String>,
+        /// Pull Request body (defaults to remaining lines of `@` description)
+        #[arg(short = 'b', long)]
+        body: Option<String>,
+        /// Base branch on GitHub (defaults to repository default branch)
+        #[arg(long)]
+        base: Option<String>,
+        /// Head branch name to push and open PR from (defaults to `gitx/<change-id>`)
+        #[arg(long)]
+        head: Option<String>,
+        /// Open as a draft Pull Request
+        #[arg(long)]
+        draft: bool,
+        /// Do not push branch to Git remote before creating PR
+        #[arg(long)]
+        no_push: bool,
+        /// Attach public `gitx why` context records to the PR description
+        #[arg(long)]
+        include_why: bool,
+        /// Git remote name (default: origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token override
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// Merge a GitHub Pull Request via the GitHub API
+    Merge {
+        /// Pull Request number
+        number: u64,
+        /// Merge method (`squash`, `merge`, or `rebase`)
+        #[arg(long, default_value = "squash")]
+        method: String,
+        /// Pull merged commit back into local GitX after merging
+        #[arg(long)]
+        sync: bool,
+        /// Git remote name (default: origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token override
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// Post a comment on a GitHub Pull Request
+    Comment {
+        /// Pull Request number
+        number: u64,
+        /// Comment body text
+        #[arg(short = 'b', long)]
+        body: String,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token override
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// Inspect GitHub Actions check runs and commit statuses for a PR number, bookmark, or SHA
+    Checks {
+        /// Pull Request number, GitX bookmark/ChangeId, or Git commit SHA
+        target: String,
+        /// Output raw JSON
+        #[arg(long)]
+        json: bool,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token override
+        #[arg(long)]
+        token: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum GithubStackAction {
+    /// Push each ChangeSet in a GitX stack and create/update chained GitHub Pull Requests
+    Submit {
+        /// Optional GitX stack name (from `gitx stack create <name>`)
+        name: Option<String>,
+        /// Override base branch for the bottom of the stack
+        #[arg(long)]
+        base: Option<String>,
+        /// Create new PRs in the stack as drafts
+        #[arg(long)]
+        draft: bool,
+        /// Do not push stack branches to Git remote before opening/updating PRs
+        #[arg(long)]
+        no_push: bool,
+        /// Attach public `gitx why` context records to each PR description
+        #[arg(long)]
+        include_why: bool,
+        /// Git remote name (default: origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Override GitHub repository (`owner/repo` or URL)
+        #[arg(long)]
+        repo: Option<String>,
+        /// GitHub REST API base URL override
+        #[arg(long)]
+        api_url: Option<String>,
+        /// GitHub token override
+        #[arg(long)]
+        token: Option<String>,
     },
 }
 
@@ -940,6 +1205,7 @@ fn main() -> Result<()> {
             object_store,
             postgres_url,
             webhook_urls,
+            github_webhook_secret,
             conflict_resolver_cmd,
             post_land_cmd,
         } => commands::serve::cmd_serve(
@@ -954,6 +1220,7 @@ fn main() -> Result<()> {
             object_store,
             postgres_url,
             webhook_urls,
+            github_webhook_secret,
             conflict_resolver_cmd,
             post_land_cmd,
         ),
@@ -972,6 +1239,210 @@ fn main() -> Result<()> {
                 domains,
                 branch,
             } => commands::workspace::cmd_mirror_sync(remote, domains, branch),
+        },
+        Commands::Github { action } => match action {
+            GithubAction::Status {
+                repo,
+                remote,
+                api_url,
+                token,
+            } => commands::github::cmd_gh_status(commands::github::GitHubConnectionOpts {
+                repo,
+                remote,
+                api_url,
+                token,
+            }),
+            GithubAction::Auth {
+                token,
+                repo,
+                remote,
+                api_url,
+                save,
+            } => commands::github::cmd_gh_auth(
+                commands::github::GitHubConnectionOpts {
+                    repo,
+                    remote,
+                    api_url,
+                    token,
+                },
+                save,
+            ),
+            GithubAction::Clone {
+                repo,
+                dir,
+                depth,
+                github_repo,
+                api_url,
+                token,
+            } => commands::github::cmd_gh_clone(
+                repo,
+                dir,
+                depth,
+                commands::github::GitHubConnectionOpts {
+                    repo: github_repo,
+                    remote: None,
+                    api_url,
+                    token,
+                },
+            ),
+            GithubAction::Sync {
+                remote,
+                branch,
+                domains,
+                push,
+                pull,
+                repo,
+            } => commands::github::cmd_gh_sync(
+                commands::github::GitHubConnectionOpts {
+                    repo,
+                    remote,
+                    api_url: None,
+                    token: None,
+                },
+                branch,
+                domains,
+                push,
+                pull,
+            ),
+            GithubAction::Pr { action } => match action {
+                GithubPrAction::List {
+                    state,
+                    base,
+                    json,
+                    repo,
+                    api_url,
+                    token,
+                } => commands::github::cmd_gh_pr_list(
+                    commands::github::GitHubConnectionOpts {
+                        repo,
+                        remote: None,
+                        api_url,
+                        token,
+                    },
+                    state,
+                    base,
+                    json,
+                ),
+                GithubPrAction::View {
+                    number,
+                    json,
+                    repo,
+                    api_url,
+                    token,
+                } => commands::github::cmd_gh_pr_view(
+                    commands::github::GitHubConnectionOpts {
+                        repo,
+                        remote: None,
+                        api_url,
+                        token,
+                    },
+                    number,
+                    json,
+                ),
+                GithubPrAction::Create {
+                    title,
+                    body,
+                    base,
+                    head,
+                    draft,
+                    no_push,
+                    include_why,
+                    remote,
+                    repo,
+                    api_url,
+                    token,
+                } => commands::github::cmd_gh_pr_create(
+                    commands::github::GitHubConnectionOpts {
+                        repo,
+                        remote,
+                        api_url,
+                        token,
+                    },
+                    title,
+                    body,
+                    base,
+                    head,
+                    draft,
+                    no_push,
+                    include_why,
+                ),
+                GithubPrAction::Merge {
+                    number,
+                    method,
+                    sync,
+                    remote,
+                    repo,
+                    api_url,
+                    token,
+                } => commands::github::cmd_gh_pr_merge(
+                    commands::github::GitHubConnectionOpts {
+                        repo,
+                        remote,
+                        api_url,
+                        token,
+                    },
+                    number,
+                    method,
+                    sync,
+                ),
+                GithubPrAction::Comment {
+                    number,
+                    body,
+                    repo,
+                    api_url,
+                    token,
+                } => commands::github::cmd_gh_pr_comment(
+                    commands::github::GitHubConnectionOpts {
+                        repo,
+                        remote: None,
+                        api_url,
+                        token,
+                    },
+                    number,
+                    body,
+                ),
+                GithubPrAction::Checks {
+                    target,
+                    json,
+                    repo,
+                    api_url,
+                    token,
+                } => commands::github::cmd_gh_pr_checks(
+                    commands::github::GitHubConnectionOpts {
+                        repo,
+                        remote: None,
+                        api_url,
+                        token,
+                    },
+                    target,
+                    json,
+                ),
+            },
+            GithubAction::Stack { action } => match action {
+                GithubStackAction::Submit {
+                    name,
+                    base,
+                    draft,
+                    no_push,
+                    include_why,
+                    remote,
+                    repo,
+                    api_url,
+                    token,
+                } => commands::github::cmd_gh_stack_submit(
+                    commands::github::GitHubConnectionOpts {
+                        repo,
+                        remote,
+                        api_url,
+                        token,
+                    },
+                    name,
+                    base,
+                    draft,
+                    no_push,
+                    include_why,
+                ),
+            },
         },
         Commands::Mcp { in_memory } => commands::mcp::cmd_mcp(in_memory),
         Commands::Symbols { path, json } => commands::symbols::cmd_symbols(path, json),

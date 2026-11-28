@@ -23,6 +23,7 @@ pub fn cmd_serve(
     object_store: Option<String>,
     postgres_url: Option<String>,
     webhook_urls: Vec<String>,
+    github_webhook_secret: Option<String>,
     conflict_resolver_cmd: Option<String>,
     post_land_cmd: Option<String>,
 ) -> Result<()> {
@@ -100,6 +101,10 @@ pub fn cmd_serve(
         if !url.trim().is_empty() {
             config = config.with_webhook_url(url);
         }
+    }
+
+    if let Some(secret) = github_webhook_secret.filter(|s| !s.is_empty()) {
+        config = config.with_github_webhook_secret(secret.into_bytes());
     }
 
     if let Some(cmd) = conflict_resolver_cmd.filter(|c| !c.trim().is_empty()) {

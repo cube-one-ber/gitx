@@ -145,19 +145,24 @@ fn collect_tree_entries_gix(
 /// Topologically sort commits reachable from `head_oid` (parents strictly before children).
 /// When `max_commits` is `Some(limit)`, stops collecting once `limit` newest commits have been
 /// loaded (useful for fast colocated initialization on huge existing Git repositories while
-/// preserving full history inside `.git`).
+/// preserving full history inside `.git`). Commits present in `stop_oids` are treated as
+/// already-imported boundaries and are not loaded or traversed past.
 fn load_commits_topo_order(
     repo: &gix::Repository,
     head_oid: gix::ObjectId,
     max_commits: Option<usize>,
+    stop_oids: &HashSet<gix::ObjectId>,
 ) -> Result<Vec<ParsedCommitMeta>> {
+    if stop_oids.contains(&head_oid) {
+        return Ok(Vec::new());
+    }
     let limit = max_commits.map(|n| n.max(1));
     let mut loaded: HashMap<gix::ObjectId, ParsedCommitMeta> = HashMap::new();
     let mut queue: VecDeque<gix::ObjectId> = VecDeque::new();
     queue.push_back(head_oid);
 
     while let Some(oid) = queue.pop_front() {
-        if loaded.contains_key(&oid) {
+        if loaded.contains_key(&oid) || stop_oids.contains(&oid) {
             continue;
         }
         if let Some(max) = limit
@@ -179,7 +184,7 @@ fn load_commits_topo_order(
         let meta = parse_commit_with_gix(repo, oid)?;
         if limit.is_none_or(|max| loaded.len() + 1 < max) {
             for &p in &meta.parents {
-                if !loaded.contains_key(&p) {
+                if !loaded.contains_key(&p) && !stop_oids.contains(&p) {
                     queue.push_back(p);
                 }
             }
@@ -253,6 +258,51 @@ pub fn import_from_git_repo_with_depth(
     target_domain: DomainId,
     max_commits: Option<usize>,
 ) -> Result<ImportReport> {
+    let empty_map = BTreeMap::new();
+    import_git_ref_incremental(
+        git_worktree,
+        store,
+        target_domain,
+        None,
+        max_commits,
+        &empty_map,
+    )
+}
+
+/// Incrementally imports commits from `HEAD` of an existing Git repository into `store`,
+/// stopping traversal at any Git commit SHA-1 already recorded in `existing_oid_map` so
+/// previously imported history is reused without duplicating ChangeSets.
+pub fn import_from_git_repo_incremental(
+    git_worktree: &Path,
+    store: &dyn ObjectStore,
+    target_domain: DomainId,
+    max_commits: Option<usize>,
+    existing_oid_map: &BTreeMap<ObjectHash, GitOid>,
+) -> Result<ImportReport> {
+    import_git_ref_incremental(
+        git_worktree,
+        store,
+        target_domain,
+        None,
+        max_commits,
+        existing_oid_map,
+    )
+}
+
+/// Incrementally imports commits reachable from `ref_name` (or `HEAD` when `None`) into `store`,
+/// reusing any already-imported `ChangeSet`s present in `existing_oid_map` as parent anchors.
+///
+/// When `ref_name` is `None`, updates the local bookmark matching the checked-out branch
+/// (preserving `import_from_git_repo` behavior). When `ref_name` is `Some(...)`, callers
+/// receive `ImportReport::head_changeset` and decide how to advance or merge bookmarks.
+pub fn import_git_ref_incremental(
+    git_worktree: &Path,
+    store: &dyn ObjectStore,
+    target_domain: DomainId,
+    ref_name: Option<&str>,
+    max_commits: Option<usize>,
+    existing_oid_map: &BTreeMap<ObjectHash, GitOid>,
+) -> Result<ImportReport> {
     let repo = gix::open(git_worktree).map_err(|e| {
         GitxError::GitBridge(format!(
             "gitoxide failed to open repository '{}': {e}",
@@ -260,28 +310,35 @@ pub fn import_from_git_repo_with_depth(
         ))
     })?;
 
-    let mut head = repo
-        .head()
-        .map_err(|e| GitxError::GitBridge(format!("gitoxide failed to read HEAD: {e}")))?;
+    let (branch, head_oid) = if let Some(explicit_ref) = ref_name {
+        let mut r = repo.find_reference(explicit_ref).map_err(|e| {
+            GitxError::GitBridge(format!(
+                "gitoxide failed to find ref '{explicit_ref}': {e}"
+            ))
+        })?;
+        let commit = r.peel_to_commit().map_err(|e| {
+            GitxError::GitBridge(format!(
+                "gitoxide failed to peel ref '{explicit_ref}' to commit: {e}"
+            ))
+        })?;
+        let short_branch = explicit_ref
+            .strip_prefix("refs/heads/")
+            .or_else(|| explicit_ref.strip_prefix("refs/remotes/"))
+            .unwrap_or(explicit_ref)
+            .to_string();
+        (short_branch, commit.id().detach())
+    } else {
+        let mut head = repo
+            .head()
+            .map_err(|e| GitxError::GitBridge(format!("gitoxide failed to read HEAD: {e}")))?;
 
-    let branch = head
-        .referent_name()
-        .map(|n| n.shorten().to_str_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "HEAD".to_string());
+        let branch = head
+            .referent_name()
+            .map(|n| n.shorten().to_str_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "HEAD".to_string());
 
-    if head.is_unborn() {
-        return Ok(ImportReport {
-            imported_commits: 0,
-            head_changeset: None,
-            branch,
-            commit_oid_map: BTreeMap::new(),
-        });
-    }
-
-    let head_commit = match head.peel_to_commit() {
-        Ok(c) => c,
-        Err(_) => {
+        if head.is_unborn() {
             return Ok(ImportReport {
                 imported_commits: 0,
                 head_changeset: None,
@@ -289,14 +346,49 @@ pub fn import_from_git_repo_with_depth(
                 commit_oid_map: BTreeMap::new(),
             });
         }
+
+        let head_commit = match head.peel_to_commit() {
+            Ok(c) => c,
+            Err(_) => {
+                return Ok(ImportReport {
+                    imported_commits: 0,
+                    head_changeset: None,
+                    branch,
+                    commit_oid_map: BTreeMap::new(),
+                });
+            }
+        };
+        (branch, head_commit.id().detach())
     };
-    let head_oid = head_commit.id().detach();
 
-    let commits = load_commits_topo_order(&repo, head_oid, max_commits)?;
+    // Build reverse lookup for already-imported Git commits still present in `store`.
+    let mut git_to_gitx: HashMap<gix::ObjectId, ObjectHash> = HashMap::new();
+    let mut git_to_pub_proj: HashMap<gix::ObjectId, ObjectHash> = HashMap::new();
+    let mut stop_oids: HashSet<gix::ObjectId> = HashSet::new();
+    for (&cs_hash, git_oid) in existing_oid_map {
+        if let Ok(gix_oid) = gix::ObjectId::from_hex(git_oid.to_hex().as_bytes())
+            && let Ok(existing_cs) = store.get_changeset(cs_hash)
+        {
+            git_to_gitx.insert(gix_oid, cs_hash);
+            git_to_pub_proj.insert(gix_oid, existing_cs.public_projection_hash);
+            stop_oids.insert(gix_oid);
+        }
+    }
 
-    let mut git_to_gitx: HashMap<gix::ObjectId, ObjectHash> = HashMap::with_capacity(commits.len());
-    let mut git_to_pub_proj: HashMap<gix::ObjectId, ObjectHash> =
-        HashMap::with_capacity(commits.len());
+    if let Some(&existing_head) = git_to_gitx.get(&head_oid) {
+        if ref_name.is_none() && branch != "HEAD" {
+            store.set_bookmark(&branch, existing_head)?;
+        }
+        return Ok(ImportReport {
+            imported_commits: 0,
+            head_changeset: Some(existing_head),
+            branch,
+            commit_oid_map: BTreeMap::new(),
+        });
+    }
+
+    let commits = load_commits_topo_order(&repo, head_oid, max_commits, &stop_oids)?;
+
     let mut commit_oid_map: BTreeMap<ObjectHash, GitOid> = BTreeMap::new();
     let mut blob_cache: HashMap<gix::ObjectId, (ObjectHash, u64)> = HashMap::new();
     let mut head_changeset: Option<ObjectHash> = None;
@@ -371,10 +463,17 @@ pub fn import_from_git_repo_with_depth(
         if let Ok(git_oid) = GitOid::from_hex(&meta.oid.to_string()) {
             commit_oid_map.insert(cs_id, git_oid);
         }
-        head_changeset = Some(cs_id);
+        if meta.oid == head_oid {
+            head_changeset = Some(cs_id);
+        }
     }
 
-    if let Some(head_id) = head_changeset
+    if head_changeset.is_none() {
+        head_changeset = git_to_gitx.get(&head_oid).copied();
+    }
+
+    if ref_name.is_none()
+        && let Some(head_id) = head_changeset
         && branch != "HEAD"
     {
         store.set_bookmark(&branch, head_id)?;

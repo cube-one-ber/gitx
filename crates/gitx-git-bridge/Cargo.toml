@@ -12,6 +12,13 @@ gitx-core.workspace = true
 gitx-crypto.workspace = true
 gitx-store.workspace = true
 hex.workspace = true
+reqwest.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha1.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio.workspace = true

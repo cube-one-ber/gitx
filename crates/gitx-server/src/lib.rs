@@ -6,6 +6,7 @@ pub mod derived;
 pub mod error;
 pub mod fleet_api;
 pub mod git_http;
+pub mod github_webhook;
 pub mod grpc;
 pub mod outbox;
 pub mod queue;
@@ -30,6 +31,9 @@ pub use derived::{
 };
 pub use error::{ApiError, ApiResult};
 pub use fleet_api::{FleetSyncRecord, FleetUploadRequest};
+pub use github_webhook::{
+    GitHubWebhookAck, GitHubWebhookEvent, GitHubWebhookEventsResponse,
+};
 pub use grpc::{GitxGrpcService, serve_grpc, serve_grpc_addr};
 pub use outbox::{OutboxEvent, WebhookOutbox};
 pub use queue::{
@@ -87,6 +91,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         // Durable webhook outbox inspection
         .route("/v1/repos/{owner}/{name}/outbox", get(api::list_outbox))
+        // Verified GitHub webhook receiver & event log
+        .route(
+            "/v1/webhooks/github",
+            post(github_webhook::receive_github_webhook),
+        )
+        .route(
+            "/v1/webhooks/github/events",
+            get(github_webhook::list_github_webhooks),
+        )
         // Live cross-machine encrypted Fleet Sync ("Dropbox for Devs")
         .route(
             "/v1/repos/{owner}/{name}/fleet",

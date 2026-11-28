@@ -10,14 +10,29 @@
 //!   ([`pktline`]).
 //! - ACL-filtered Git SSH transport dispatcher for `git-upload-pack` / `git-receive-pack`
 //!   ([`ssh`]).
+//! - Pure-Rust GitHub REST API client, remote URL parser, stacked PR renderer, and
+//!   HMAC-SHA256 webhook signature verifier ([`github`]).
 
+pub mod github;
 pub mod import;
 pub mod objects;
 pub mod pktline;
 pub mod project;
 pub mod ssh;
 
-pub use import::{ImportReport, import_from_git_repo, import_from_git_repo_with_depth};
+pub use github::{
+    CreateCommitStatusRequest, CreatePrRequest, DEFAULT_GITHUB_API_URL, DEFAULT_GITHUB_HOST,
+    GITHUB_API_VERSION, GitHubCheckRun, GitHubCheckRunsResponse, GitHubClient,
+    GitHubCombinedStatus, GitHubCommitStatus, GitHubIssueComment, GitHubPrRef, GitHubPullRequest,
+    GitHubRepoRef, GitHubRepository, GitHubReview, GitHubUser, MergeMethod, MergePrRequest,
+    MergePrResponse, STACK_SECTION_END, STACK_SECTION_START, StackPrEntry, UpdatePrRequest,
+    hmac_sha256, read_git_remote_url, render_stack_pr_section, sign_github_webhook_payload,
+    upsert_stack_pr_section, verify_github_webhook_signature,
+};
+pub use import::{
+    ImportReport, import_from_git_repo, import_from_git_repo_incremental,
+    import_from_git_repo_with_depth, import_git_ref_incremental,
+};
 pub use objects::{
     GitCommitParams, GitOid, GitSignature, build_commit_payload, hash_git_object,
     read_loose_object, write_commit_object, write_loose_object, write_tree_from_files,

@@ -6,7 +6,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::ValueEnum;
 use gitx_core::{ChangeSetBuilder, DomainId, DomainTree, EntryKind, OpKind, VisibilityPolicy};
 use gitx_crypto::{PublicKeyBundle, UserKeyPair};
-use gitx_git_bridge::{export_to_git_repo, import_from_git_repo};
+use gitx_git_bridge::{
+    export_to_git_repo, export_to_git_repo_colocated, import_git_ref_incremental,
+};
 use gitx_server::FleetSyncRecord;
 use gitx_store::ObjectStore;
 #[cfg(target_os = "linux")]
@@ -879,9 +881,16 @@ fn build_local_wip_snapshot(repo: &Repo) -> Result<Option<FleetWipSnapshot>> {
 }
 
 /// Bidirectional ACL-filtered Git mirror sync (e.g. GitHub / Forgejo / local bare Git remote).
-pub fn cmd_mirror_sync(git_remote: String, domains: String, branch: String) -> Result<()> {
+/// Reuses `.gitx/git-oid-map.json` to preserve pre-existing GitHub commit SHA-1s for fast-forward
+/// pushes and performs incremental imports when pulling upstream commits.
+pub fn cmd_mirror_sync(
+    git_remote: String,
+    domains: String,
+    branch: Option<String>,
+) -> Result<()> {
     let repo = Repo::open(&env::current_dir()?)?;
     let _snap = repo.snapshot_working_copy()?;
+    let branch = branch.unwrap_or_else(|| repo.config.default_branch.clone());
 
     let allowed_domains: Vec<DomainId> = domains
         .split(',')
@@ -900,8 +909,50 @@ pub fn cmd_mirror_sync(git_remote: String, domains: String, branch: String) -> R
     fs::create_dir_all(&tmp_dir)?;
 
     let result = (|| -> Result<()> {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&tmp_dir)
+            .args(["init", "--bare"])
+            .output();
+        // If colocated `.git/objects` exists locally, wire alternates so pre-existing GitHub
+        // commit objects are directly available for exact SHA-1 reuse.
+        let local_objects = repo.root.join(".git").join("objects");
+        if local_objects.is_dir() {
+            let info_dir = tmp_dir.join("objects").join("info");
+            if fs::create_dir_all(&info_dir).is_ok() {
+                let canonical = fs::canonicalize(&local_objects).unwrap_or(local_objects);
+                let _ = fs::write(
+                    info_dir.join("alternates"),
+                    format!("{}\n", canonical.display()),
+                );
+            }
+        } else {
+            // For non-colocated repos, pre-fetch existing remote objects (best-effort) so
+            // previously imported GitHub commit SHAs are preserved during push.
+            let _ = Command::new("git")
+                .arg("-C")
+                .arg(&tmp_dir)
+                .args([
+                    "fetch",
+                    &git_remote,
+                    &format!("+refs/heads/{branch}:refs/remotes/mirror/{branch}"),
+                ])
+                .output();
+        }
+
         let bookmarks = repo.store.list_bookmarks()?;
-        let proj = export_to_git_repo(repo.store.as_ref(), &tmp_dir, &allowed_domains, &bookmarks)?;
+        let mut oid_map = repo.load_git_oid_map();
+        let proj = export_to_git_repo_colocated(
+            repo.store.as_ref(),
+            &tmp_dir,
+            &allowed_domains,
+            &bookmarks,
+            &oid_map,
+        )?;
+        if !proj.exported_oid_map.is_empty() {
+            oid_map.extend(proj.exported_oid_map.clone());
+            repo.save_git_oid_map(&oid_map)?;
+        }
 
         // 1. Push ACL-filtered projection to the Git mirror remote (if the branch exists in projection).
         if proj.ref_map.contains_key(&branch) {
@@ -917,25 +968,35 @@ pub fn cmd_mirror_sync(git_remote: String, domains: String, branch: String) -> R
                 .output()?;
             if !push_out.status.success() {
                 let stderr = String::from_utf8_lossy(&push_out.stderr);
-                // If remote has newer upstream commits, fetch & import them first.
+                // If remote has newer upstream commits, fetch & incrementally import them first.
                 let fetch_out = Command::new("git")
                     .arg("-C")
                     .arg(&tmp_dir)
                     .args([
                         "fetch",
                         &git_remote,
-                        &format!("refs/heads/{branch}:refs/heads/{branch}"),
+                        &format!("+refs/heads/{branch}:refs/heads/{branch}"),
                     ])
                     .output()?;
                 if fetch_out.status.success() {
-                    let imp = import_from_git_repo(
+                    let imp = import_git_ref_incremental(
                         &tmp_dir,
                         repo.store.as_ref(),
                         allowed_domains[0].clone(),
+                        Some(&format!("refs/heads/{branch}")),
+                        None,
+                        &oid_map,
                     )?;
+                    if !imp.commit_oid_map.is_empty() {
+                        oid_map.extend(imp.commit_oid_map.clone());
+                        repo.save_git_oid_map(&oid_map)?;
+                    }
+                    if let Some(head_cs) = imp.head_changeset {
+                        repo.store.set_bookmark(&branch, head_cs)?;
+                    }
                     println!(
                         "Mirror pulled {} upstream commit(s) from '{}' (branch: {})",
-                        imp.imported_commits, git_remote, imp.branch
+                        imp.imported_commits, git_remote, branch
                     );
                 } else {
                     bail!("git mirror push failed: {}", stderr.trim());
@@ -954,18 +1015,28 @@ pub fn cmd_mirror_sync(git_remote: String, domains: String, branch: String) -> R
                 .args([
                     "fetch",
                     &git_remote,
-                    &format!("refs/heads/{branch}:refs/heads/{branch}"),
+                    &format!("+refs/heads/{branch}:refs/heads/{branch}"),
                 ])
                 .output()?;
             if fetch_out.status.success() {
-                let imp = import_from_git_repo(
+                let imp = import_git_ref_incremental(
                     &tmp_dir,
                     repo.store.as_ref(),
                     allowed_domains[0].clone(),
+                    Some(&format!("refs/heads/{branch}")),
+                    None,
+                    &oid_map,
                 )?;
+                if !imp.commit_oid_map.is_empty() {
+                    oid_map.extend(imp.commit_oid_map.clone());
+                    repo.save_git_oid_map(&oid_map)?;
+                }
+                if let Some(head_cs) = imp.head_changeset {
+                    repo.store.set_bookmark(&branch, head_cs)?;
+                }
                 println!(
                     "Mirror imported {} commit(s) from '{}' (branch: {})",
-                    imp.imported_commits, git_remote, imp.branch
+                    imp.imported_commits, git_remote, branch
                 );
             } else {
                 let stderr = String::from_utf8_lossy(&fetch_out.stderr);

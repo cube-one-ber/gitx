@@ -242,6 +242,12 @@ where
 {
     ensure_git_dir_initialized(target_git_dir)?;
 
+    let existing_gix_repo = if seed_oid_map.is_empty() {
+        None
+    } else {
+        gix::open(target_git_dir).ok()
+    };
+
     let allowed_set: HashSet<&DomainId> = allowed_domains.iter().collect();
     let ordered = load_reachable_topo_order(store, bookmarks)?;
 
@@ -277,8 +283,14 @@ where
         }
 
         // Reuse the exact original Git commit SHA-1 for commits previously imported from `.git`
-        // so colocated GitHub repositories never rewrite history or diverge from origin.
-        if let Some(&existing_oid) = seed_oid_map.get(&cs.id) {
+        // when that commit object already exists in `target_git_dir`, so colocated GitHub
+        // repositories never rewrite history or diverge from origin while fresh bare exports
+        // never emit dangling parent OIDs.
+        if let Some(&existing_oid) = seed_oid_map.get(&cs.id)
+            && let Some(ref gix_repo) = existing_gix_repo
+            && let Ok(gix_oid) = gix::ObjectId::from_hex(existing_oid.to_hex().as_bytes())
+            && gix_repo.try_find_object(gix_oid).ok().flatten().is_some()
+        {
             report.exported_oid_map.insert(cs.id, existing_oid);
             effective_ancestors.insert(cs.id, vec![existing_oid]);
             continue;

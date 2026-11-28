@@ -1415,6 +1415,7 @@ name = "gitx-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "base64 0.22.1",
  "chrono",
  "clap",
@@ -1502,6 +1503,7 @@ dependencies = [
 name = "gitx-git-bridge"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "chrono",
  "flate2",
  "gitx-core",
@@ -1509,9 +1511,13 @@ dependencies = [
  "gitx-store",
  "gix",
  "hex",
+ "reqwest",
  "serde",
+ "serde_json",
  "sha1 0.10.7",
+ "sha2 0.10.9",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

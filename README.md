@@ -22,8 +22,37 @@ node --test packages/gitx-ts/tests/*.test.ts
 # Run GitX vs. Git benchmarks
 cargo run --release --bin gitx-bench
 
-# Run the CLI (31 top-level commands)
+# Run the CLI (32 top-level commands)
 cargo run --bin gitx -- --help
+```
+
+### GitHub Integration (`gitx gh` / `gitx github`)
+
+```bash
+# Clone any GitHub repo with colocated GitX + Git (exact SHA-1 preservation, clean `git status`)
+gitx gh clone owner/repo
+cd repo
+
+# Verify GitHub auth (uses GITHUB_TOKEN, GH_TOKEN, `gh auth token`, or `--token ... --save`)
+gitx gh auth
+gitx gh status
+
+# Bidirectional ACL-filtered sync (incremental pull from GitHub + SHA-preserving public push)
+gitx gh sync
+gitx gh sync --pull
+gitx gh sync --push
+
+# Open a GitHub PR from `@` (strips `.env`/secrets, optionally attaches public `gitx why` context)
+gitx gh pr create --include-why
+gitx gh pr list
+gitx gh pr view 42
+gitx gh pr checks 42
+gitx gh pr comment 42 --body "LGTM!"
+gitx gh pr merge 42 --method squash --sync
+
+# Submit a GitX stack as chained GitHub Pull Requests with auto-updated stack navigation tables
+gitx stack create my-feature
+gitx gh stack submit my-feature
 ```
 
 ### Local Workflow, Secrets & Workspaces
@@ -111,7 +140,7 @@ Measured on Linux (250-file repo, debug build):
 - **Always-Online Server, gRPC & Zero-Clone APIs:** BLAKE3 + FastCDC chunked blob storage (zero packfiles, zero Git LFS), tiered `object_store` backend (InMemory / FS / S3 / R2 / GCS + bounded LRU cache), push-to-create repos, HTTP/JSON and Tonic gRPC (`gitx-proto`) zero-clone RPCs (`diff`, `blame`, `grep`, `log`, `land`, `revert`), derived server indices, batched agentic merge queue, ACID transactional landings, and O(1) atomic reverts.
 - **Agent Provenance, Durable "Why" Context & SDKs:** First-class `author` (human) vs. `committer` (agent/model/harness) metadata, sub-commit checkpoints with 3-way human-edit-preserving undo, a durable context store (`gitx why <file>:<line>`) anchored across rebases and squashes, a 13-tool JSON-RPC 2.0 MCP server, pure-Rust WASM bindings (`gitx-wasm`), and the zero-dependency `@gitx/sdk` TypeScript package (`packages/gitx-ts`).
 - **Cross-Machine Fleet Sync ("Dropbox for Devs"):** End-to-end encrypted delta sync of `.env` files, configured gitignored overlays, and WIP snapshots across laptops, Linux agent boxes, and cloud sandboxes.
-- **Lossless Git Interoperability:** Colocated `.git` mode (`gitx init --colocate`), ACL-filtered Git export (`git fsck` verified), ACL-filtered Git Smart HTTP, and an ACL-filtered Git SSH transport adapter (`git-upload-pack` / `git-receive-pack`) so standard `git` clients see *only* authorized domains.
+- **Lossless Git & GitHub Interoperability:** Colocated `.git` mode (`gitx init --colocate` / `gitx gh clone`), native GitHub REST API integration (`gitx gh auth`/`status`/`sync`/`pr`/`stack submit`) with chained stacked PRs and public `gitx why` context footers, verified GitHub webhook ingestion (`POST /v1/webhooks/github` with HMAC-SHA256 verification), ACL-filtered Git export (`git fsck` verified), ACL-filtered Git Smart HTTP, and an ACL-filtered Git SSH transport adapter (`git-upload-pack` / `git-receive-pack`) so standard `git` clients see *only* authorized domains.
 
 ---
 

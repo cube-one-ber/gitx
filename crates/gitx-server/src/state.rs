@@ -1,4 +1,5 @@
 use crate::derived::DerivedIndex;
+use crate::github_webhook::GitHubWebhookEvent;
 use crate::outbox::WebhookOutbox;
 use crate::queue::{ConflictResolverFn, MergeQueue};
 use gitx_context::ContextStore;
@@ -52,6 +53,8 @@ pub struct ServerConfig {
     pub ssh_authorized_keys: BTreeMap<String, Principal>,
     /// Allow unauthenticated / unknown SSH keys read-only access to the `public` domain.
     pub allow_anonymous_ssh_read: bool,
+    /// Optional shared HMAC-SHA256 secret for verifying incoming GitHub webhooks (`X-Hub-Signature-256`).
+    pub github_webhook_secret: Option<Vec<u8>>,
 }
 
 impl fmt::Debug for ServerConfig {
@@ -70,6 +73,10 @@ impl fmt::Debug for ServerConfig {
             .field("has_oidc_verifier", &self.oidc_verifier.is_some())
             .field("ssh_authorized_key_count", &self.ssh_authorized_keys.len())
             .field("allow_anonymous_ssh_read", &self.allow_anonymous_ssh_read)
+            .field(
+                "has_github_webhook_secret",
+                &self.github_webhook_secret.is_some(),
+            )
             .finish()
     }
 }
@@ -90,6 +97,7 @@ impl ServerConfig {
             oidc_verifier: None,
             ssh_authorized_keys: BTreeMap::new(),
             allow_anonymous_ssh_read: true,
+            github_webhook_secret: None,
         }
     }
 
@@ -166,6 +174,12 @@ impl ServerConfig {
     /// Control whether unknown SSH keys are granted anonymous read-only `public` access.
     pub fn with_allow_anonymous_ssh_read(mut self, allow: bool) -> Self {
         self.allow_anonymous_ssh_read = allow;
+        self
+    }
+
+    /// Configure the shared HMAC-SHA256 secret for verifying incoming GitHub webhooks.
+    pub fn with_github_webhook_secret(mut self, secret: impl Into<Vec<u8>>) -> Self {
+        self.github_webhook_secret = Some(secret.into());
         self
     }
 }
@@ -639,6 +653,7 @@ pub struct AppState {
     pub config: ServerConfig,
     repos: RwLock<BTreeMap<(String, String), Arc<RepoHandle>>>,
     tokens: RwLock<BTreeMap<String, Principal>>,
+    github_webhooks: Mutex<Vec<GitHubWebhookEvent>>,
 }
 
 impl AppState {
@@ -648,7 +663,28 @@ impl AppState {
             config,
             repos: RwLock::new(BTreeMap::new()),
             tokens: RwLock::new(initial_tokens),
+            github_webhooks: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Record a verified GitHub webhook event (bounded to the 500 most recent events).
+    pub fn record_github_webhook(&self, event: GitHubWebhookEvent) {
+        if let Ok(mut guard) = self.github_webhooks.lock() {
+            const MAX_STORED_EVENTS: usize = 500;
+            if guard.len() >= MAX_STORED_EVENTS {
+                let excess = guard.len() - MAX_STORED_EVENTS + 1;
+                guard.drain(0..excess);
+            }
+            guard.push(event);
+        }
+    }
+
+    /// Return all recorded GitHub webhook events in receipt order.
+    pub fn list_github_webhooks(&self) -> Vec<GitHubWebhookEvent> {
+        self.github_webhooks
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 
     /// Register or replace a bearer token mapping at runtime.

@@ -1,5 +1,6 @@
 pub mod context;
 pub mod core;
+pub mod github;
 pub mod mcp;
 pub mod queue;
 pub mod remote;
