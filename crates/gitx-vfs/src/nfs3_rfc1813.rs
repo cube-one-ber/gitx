@@ -79,6 +79,7 @@ const NFS3ERR_INVAL: u32 = 22;
 const NFS3ERR_FBIG: u32 = 27;
 const NFS3ERR_NAMETOOLONG: u32 = 63;
 const NFS3ERR_NOTEMPTY: u32 = 66;
+#[cfg(unix)]
 const NFS3ERR_STALE: u32 = 70;
 const NFS3ERR_NOTSUPP: u32 = 10004;
 
@@ -1052,6 +1053,8 @@ fn errno_to_nfs3(code: i32) -> u32 {
         libc::EFBIG => NFS3ERR_FBIG,
         libc::ENAMETOOLONG => NFS3ERR_NAMETOOLONG,
         libc::ENOTEMPTY => NFS3ERR_NOTEMPTY,
+        // Windows' C runtime has no ESTALE.
+        #[cfg(unix)]
         libc::ESTALE => NFS3ERR_STALE,
         libc::ENOSYS => NFS3ERR_NOTSUPP,
         _ => NFS3ERR_IO,
