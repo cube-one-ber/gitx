@@ -500,6 +500,7 @@ impl Repo {
                     .unwrap_or_else(|| DomainTree::new(domain.clone()));
                 embargo_tree.domain = domain.clone();
                 if let Some(ref existing) = existing_tree {
+                    gitx_vfs::keep_recorded_executable_modes(&mut embargo_tree, existing);
                     self.preserve_unchanged_conflicts(&mut embargo_tree, existing)?;
                 }
                 let h = self.store.put_tree(&embargo_tree)?;
@@ -517,6 +518,9 @@ impl Repo {
                 .get(&domain)
                 .cloned()
                 .unwrap_or_else(|| DomainTree::new(domain.clone()));
+            if let Some(ref existing) = existing_tree {
+                gitx_vfs::keep_recorded_executable_modes(&mut tree, existing);
+            }
 
             // Scan public files for accidentally committed secrets.
             if domain.is_public() {

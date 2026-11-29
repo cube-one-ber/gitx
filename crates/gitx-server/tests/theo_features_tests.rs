@@ -781,10 +781,7 @@ write = team:core
 
     // 1. Unknown key (Bob -> anonymous public read): clone succeeds and contains ONLY README.md!
     let bob_clone = dir.path().join("bob-clone");
-    let bob_ssh_cmd = format!(
-        "ssh -i {} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes",
-        bob_key_path.display()
-    );
+    let bob_ssh_cmd = ssh_command(&bob_key_path);
     let bob_out = Command::new("git")
         .env("GIT_SSH_COMMAND", &bob_ssh_cmd)
         .args(["clone", &ssh_url, bob_clone.to_str().unwrap()])
@@ -838,10 +835,7 @@ write = team:core
 
     // 2. Authorized team:core key (Alice): clone sees public + private files, NEVER `.env`!
     let alice_clone = dir.path().join("alice-clone");
-    let alice_ssh_cmd = format!(
-        "ssh -i {} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes",
-        alice_key_path.display()
-    );
+    let alice_ssh_cmd = ssh_command(&alice_key_path);
     let alice_out = Command::new("git")
         .env("GIT_SSH_COMMAND", &alice_ssh_cmd)
         .args(["clone", &ssh_url, alice_clone.to_str().unwrap()])
@@ -859,10 +853,7 @@ write = team:core
 
     // 3. Authenticated public contributor (Charlie): clones public projection and pushes over SSH!
     let charlie_clone = dir.path().join("charlie-clone");
-    let charlie_ssh_cmd = format!(
-        "ssh -i {} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes",
-        charlie_key_path.display()
-    );
+    let charlie_ssh_cmd = ssh_command(&charlie_key_path);
     let charlie_out = Command::new("git")
         .env("GIT_SSH_COMMAND", &charlie_ssh_cmd)
         .args(["clone", &ssh_url, charlie_clone.to_str().unwrap()])
@@ -917,4 +908,13 @@ write = team:core
         .await
         .unwrap();
     assert!(final_tree.files.iter().any(|f| f.path == "ssh_pushed.txt"));
+}
+
+/// `GIT_SSH_COMMAND` for a private key. Git runs it through `sh`, so the path is quoted and
+/// uses forward slashes; otherwise Windows' backslashes are eaten as escapes.
+fn ssh_command(key_path: &std::path::Path) -> String {
+    let key = key_path.to_string_lossy().replace('\\', "/");
+    format!(
+        "ssh -i '{key}' -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes"
+    )
 }

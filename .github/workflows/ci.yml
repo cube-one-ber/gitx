@@ -54,10 +54,13 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: Swatinem/rust-cache@v2
-      - name: Configure git identity for tests
+      # Windows runners default to core.autocrlf=true, which rewrites fixture files the
+      # colocation tests compare byte-for-byte.
+      - name: Configure git for tests
         run: |
           git config --global user.name "GitX CI"
           git config --global user.email "ci@example.invalid"
+          git config --global core.autocrlf false
       - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --release --locked -p gitx-cli
       - run: target/release/${{ matrix.bin }} --version
