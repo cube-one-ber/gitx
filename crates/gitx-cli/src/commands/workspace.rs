@@ -883,11 +883,7 @@ fn build_local_wip_snapshot(repo: &Repo) -> Result<Option<FleetWipSnapshot>> {
 /// Bidirectional ACL-filtered Git mirror sync (e.g. GitHub / Forgejo / local bare Git remote).
 /// Reuses `.gitx/git-oid-map.json` to preserve pre-existing GitHub commit SHA-1s for fast-forward
 /// pushes and performs incremental imports when pulling upstream commits.
-pub fn cmd_mirror_sync(
-    git_remote: String,
-    domains: String,
-    branch: Option<String>,
-) -> Result<()> {
+pub fn cmd_mirror_sync(git_remote: String, domains: String, branch: Option<String>) -> Result<()> {
     let repo = Repo::open(&env::current_dir()?)?;
     let _snap = repo.snapshot_working_copy()?;
     let branch = branch.unwrap_or_else(|| repo.config.default_branch.clone());

@@ -423,7 +423,11 @@ fn fetch_and_import_branch(
         format!("GitHub pull {remote_label}/{branch} ({status_note})"),
     )?;
 
-    Ok((import_report.imported_commits, Some(upstream_head), status_note))
+    Ok((
+        import_report.imported_commits,
+        Some(upstream_head),
+        status_note,
+    ))
 }
 
 /// If `@` sits directly on `old_head` with no uncommitted user changes (ignoring auto-generated
@@ -492,12 +496,8 @@ fn working_copy_matches_ignoring_acl_and_secrets(
         }
     }
     for domain in domains {
-        let mut cur_entries = repo
-            .get_domain_tree_or_empty(Some(cur), &domain)?
-            .entries;
-        let mut base_entries = repo
-            .get_domain_tree_or_empty(Some(base), &domain)?
-            .entries;
+        let mut cur_entries = repo.get_domain_tree_or_empty(Some(cur), &domain)?.entries;
+        let mut base_entries = repo.get_domain_tree_or_empty(Some(base), &domain)?.entries;
         cur_entries.remove(".gitxacl");
         base_entries.remove(".gitxacl");
         if cur_entries != base_entries {
@@ -516,10 +516,7 @@ pub fn cmd_gh_auth(opts: GitHubConnectionOpts, save: bool) -> Result<()> {
 
     let (repo_ref, api_url, token) = if let Some(ref repo) = repo_opt {
         let saved = load_github_config(repo);
-        let remote_name = opts
-            .remote
-            .clone()
-            .unwrap_or_else(|| saved.remote.clone());
+        let remote_name = opts.remote.clone().unwrap_or_else(|| saved.remote.clone());
         let repo_ref = if let Some(ref raw) = opts.repo {
             Some(GitHubRepoRef::parse(raw)?)
         } else if let Some(ref r) = saved.repo {
@@ -532,7 +529,11 @@ pub fn cmd_gh_auth(opts: GitHubConnectionOpts, save: bool) -> Result<()> {
         let api_url = opts
             .api_url
             .clone()
-            .or_else(|| env::var("GITHUB_API_URL").ok().filter(|s| !s.trim().is_empty()))
+            .or_else(|| {
+                env::var("GITHUB_API_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
             .or_else(|| saved.api_url.clone())
             .or_else(|| repo_ref.as_ref().map(GitHubRepoRef::api_base_url))
             .unwrap_or_else(|| gitx_git_bridge::DEFAULT_GITHUB_API_URL.to_string());
@@ -543,11 +544,7 @@ pub fn cmd_gh_auth(opts: GitHubConnectionOpts, save: bool) -> Result<()> {
                 repo: repo_ref.clone(),
                 remote: remote_name,
                 api_url: Some(api_url.clone()),
-                token: opts
-                    .token
-                    .clone()
-                    .or(saved.token)
-                    .or_else(|| token.clone()),
+                token: opts.token.clone().or(saved.token).or_else(|| token.clone()),
             };
             save_github_config(repo, &updated)?;
             println!(
@@ -564,7 +561,11 @@ pub fn cmd_gh_auth(opts: GitHubConnectionOpts, save: bool) -> Result<()> {
         let api_url = opts
             .api_url
             .clone()
-            .or_else(|| env::var("GITHUB_API_URL").ok().filter(|s| !s.trim().is_empty()))
+            .or_else(|| {
+                env::var("GITHUB_API_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
             .or_else(|| repo_ref.as_ref().map(GitHubRepoRef::api_base_url))
             .unwrap_or_else(|| gitx_git_bridge::DEFAULT_GITHUB_API_URL.to_string());
         let token = resolve_token(opts.token.as_deref(), None);
@@ -593,7 +594,10 @@ pub fn cmd_gh_auth(opts: GitHubConnectionOpts, save: bool) -> Result<()> {
         .filter(|s| !s.is_empty())
         .map(|n| format!(" ({n})"))
         .unwrap_or_default();
-    println!("Auth:       authenticated as @{}{}", user.login, name_suffix);
+    println!(
+        "Auth:       authenticated as @{}{}",
+        user.login, name_suffix
+    );
 
     if let Some(ref r) = repo_ref
         && let Ok(gh_repo) = rt.block_on(client.get_repo(&r.owner, &r.repo))
@@ -691,28 +695,28 @@ pub fn cmd_gh_clone(
 ) -> Result<()> {
     // Support both GitHub repo specs (`owner/repo`, `https://github.com/owner/repo`) and
     // local/custom Git URLs paired with `--repo owner/repo` (great for testing & mirrors).
-    let (clone_url, repo_ref) = if Path::new(&repo_spec).exists() || repo_spec.starts_with("file://")
-    {
-        let gh_ref = match opts.repo {
-            Some(ref r) => GitHubRepoRef::parse(r)?,
-            None => {
-                let inferred = Path::new(&repo_spec)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("repo");
-                GitHubRepoRef::new(gitx_git_bridge::DEFAULT_GITHUB_HOST, "local", inferred)?
-            }
-        };
-        (repo_spec.clone(), gh_ref)
-    } else {
-        let gh_ref = GitHubRepoRef::parse(&repo_spec)?;
-        let url = if repo_spec.contains("://") || repo_spec.contains(':') {
-            repo_spec.clone()
+    let (clone_url, repo_ref) =
+        if Path::new(&repo_spec).exists() || repo_spec.starts_with("file://") {
+            let gh_ref = match opts.repo {
+                Some(ref r) => GitHubRepoRef::parse(r)?,
+                None => {
+                    let inferred = Path::new(&repo_spec)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("repo");
+                    GitHubRepoRef::new(gitx_git_bridge::DEFAULT_GITHUB_HOST, "local", inferred)?
+                }
+            };
+            (repo_spec.clone(), gh_ref)
         } else {
-            gh_ref.https_clone_url()
+            let gh_ref = GitHubRepoRef::parse(&repo_spec)?;
+            let url = if repo_spec.contains("://") || repo_spec.contains(':') {
+                repo_spec.clone()
+            } else {
+                gh_ref.https_clone_url()
+            };
+            (url, gh_ref)
         };
-        (url, gh_ref)
-    };
 
     let dest = target_dir.unwrap_or_else(|| PathBuf::from(&repo_ref.repo));
     if dest.exists() {
@@ -725,7 +729,9 @@ pub fn cmd_gh_clone(
         clone_cmd.args(["--depth", &d.max(1).to_string()]);
     }
     clone_cmd.arg(&clone_url).arg(&dest);
-    let out = clone_cmd.output().context("failed to execute `git clone`")?;
+    let out = clone_cmd
+        .output()
+        .context("failed to execute `git clone`")?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         bail!("git clone failed: {}", stderr.trim());
@@ -748,7 +754,10 @@ pub fn cmd_gh_clone(
         summary.root.display()
     );
     println!("  branch:   {}", repo.config.default_branch);
-    println!("  imported: {} commit(s)", summary.imported_commits.unwrap_or(0));
+    println!(
+        "  imported: {} commit(s)",
+        summary.imported_commits.unwrap_or(0)
+    );
     println!("  head:     {}", summary.master_hash.short());
     Ok(())
 }
@@ -814,7 +823,9 @@ pub fn cmd_gh_sync(
 
     if do_push {
         if repo.store.get_bookmark(&branch)?.is_none() {
-            bail!("local bookmark '{branch}' does not exist; land changes first or pull from remote");
+            bail!(
+                "local bookmark '{branch}' does not exist; land changes first or pull from remote"
+            );
         }
         let (exported, omitted) = project_and_push_branches(
             &repo,
@@ -1148,12 +1159,8 @@ pub fn cmd_gh_pr_comment(opts: GitHubConnectionOpts, number: u64, body: String) 
     let repo = Repo::open(&env::current_dir()?)?;
     let (repo_ref, _, client, _) = resolve_connection(&repo, &opts)?;
     let rt = build_tokio_rt()?;
-    let comment = rt.block_on(client.create_pr_comment(
-        &repo_ref.owner,
-        &repo_ref.repo,
-        number,
-        &body,
-    ))?;
+    let comment =
+        rt.block_on(client.create_pr_comment(&repo_ref.owner, &repo_ref.repo, number, &body))?;
     println!(
         "Posted comment #{} on PR #{}{}",
         comment.id,
@@ -1219,7 +1226,11 @@ pub fn cmd_gh_pr_checks(
         }
     }
     if let Some(ref st) = combined_status {
-        println!("  Combined Status: {} ({} status(es))", st.state, st.statuses.len());
+        println!(
+            "  Combined Status: {} ({} status(es))",
+            st.state,
+            st.statuses.len()
+        );
         for s in &st.statuses {
             let desc = s
                 .description
@@ -1250,7 +1261,9 @@ pub fn cmd_gh_stack_submit(
         let stack = stacks
             .into_iter()
             .find(|s| s.name == *name)
-            .ok_or_else(|| anyhow!("stack '{name}' not found; create one with `gitx stack create {name}`"))?;
+            .ok_or_else(|| {
+                anyhow!("stack '{name}' not found; create one with `gitx stack create {name}`")
+            })?;
         let base = base_override.unwrap_or(stack.base_target);
         (stack.name, base, stack.changes)
     } else {
@@ -1471,7 +1484,10 @@ pub fn cmd_gh_stack_submit(
 fn split_title_and_body(cs: &ChangeSet) -> (String, String) {
     let trimmed = cs.description.trim();
     if trimmed.is_empty() {
-        return (format!("GitX change {}", cs.change_id.short()), String::new());
+        return (
+            format!("GitX change {}", cs.change_id.short()),
+            String::new(),
+        );
     }
     let mut lines = trimmed.lines();
     let title = lines.next().unwrap_or("").trim().to_string();
@@ -1502,9 +1518,8 @@ fn build_gitx_pr_footer(repo: &Repo, cs: &ChangeSet, include_why: bool) -> Resul
             .context
             .records_for_change(cs.change_id, &[DomainId::public()])?;
         if !records.is_empty() {
-            let mut why_block = String::from(
-                "<details>\n<summary>GitX Context (\"Why\")</summary>\n\n",
-            );
+            let mut why_block =
+                String::from("<details>\n<summary>GitX Context (\"Why\")</summary>\n\n");
             for rec in records {
                 let anchor_str = rec
                     .anchors
@@ -1518,9 +1533,8 @@ fn build_gitx_pr_footer(repo: &Repo, cs: &ChangeSet, include_why: bool) -> Resul
                         harness,
                         ..
                     } => {
-                        why_block.push_str(&format!(
-                            "- {anchor_str} ({harness}/{model}): {prompt}\n"
-                        ));
+                        why_block
+                            .push_str(&format!("- {anchor_str} ({harness}/{model}): {prompt}\n"));
                     }
                     ContextKind::AgentTrace { summary, .. } => {
                         why_block.push_str(&format!("- {anchor_str} [agent-trace]: {summary}\n"));

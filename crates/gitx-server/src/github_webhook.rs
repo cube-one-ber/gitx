@@ -133,12 +133,7 @@ pub async fn receive_github_webhook(
                 .and_then(Value::as_str)
                 .map(String::from)
         })
-        .or_else(|| {
-            payload
-                .get("sha")
-                .and_then(Value::as_str)
-                .map(String::from)
-        });
+        .or_else(|| payload.get("sha").and_then(Value::as_str).map(String::from));
 
     let record = GitHubWebhookEvent {
         delivery_id: delivery_id.clone(),

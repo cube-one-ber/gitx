@@ -127,7 +127,9 @@ fn stack_pr_section_upsert_preserves_human_description() {
     let body1 = upsert_stack_pr_section("Human written summary.\n\nDetails here.", &sec1);
     assert!(body1.starts_with("Human written summary."));
     assert!(body1.contains("#101"));
-    assert!(body1.contains("#102 — Wire CLI (`gitx/stack/feat/2-bbbb2222` → `gitx/stack/feat/1-aaaa1111`) ◀"));
+    assert!(body1.contains(
+        "#102 — Wire CLI (`gitx/stack/feat/2-bbbb2222` → `gitx/stack/feat/1-aaaa1111`) ◀"
+    ));
 
     // Updating the stack section must replace only the block between markers.
     let sec2 = render_stack_pr_section("feat", &entries, 101);
@@ -135,7 +137,9 @@ fn stack_pr_section_upsert_preserves_human_description() {
     assert!(body2.starts_with("Human written summary."));
     assert_eq!(body2.matches("<!-- gitx:stack:start -->").count(), 1);
     assert!(body2.contains("#101 — Add core parser (`gitx/stack/feat/1-aaaa1111` → `main`) ◀"));
-    assert!(!body2.contains("Wire CLI (`gitx/stack/feat/2-bbbb2222` → `gitx/stack/feat/1-aaaa1111`) ◀"));
+    assert!(
+        !body2.contains("Wire CLI (`gitx/stack/feat/2-bbbb2222` → `gitx/stack/feat/1-aaaa1111`) ◀")
+    );
 }
 
 #[test]
@@ -165,14 +169,9 @@ fn incremental_git_import_avoids_duplicating_existing_commits_and_preserves_ance
     assert_eq!(oid_map.len(), 2);
 
     // Re-running incremental import with no new commits must be a no-op!
-    let noop = import_from_git_repo_incremental(
-        &repo_dir,
-        &store,
-        DomainId::public(),
-        None,
-        &oid_map,
-    )
-    .expect("noop incremental import");
+    let noop =
+        import_from_git_repo_incremental(&repo_dir, &store, DomainId::public(), None, &oid_map)
+            .expect("noop incremental import");
     assert_eq!(noop.imported_commits, 0);
     assert_eq!(noop.head_changeset, Some(head2));
     assert_eq!(store.list_changesets().unwrap().len(), 2);
@@ -183,14 +182,9 @@ fn incremental_git_import_avoids_duplicating_existing_commits_and_preserves_ance
     run_git_ok(&repo_dir, &["add", "c.txt"]);
     run_git_ok(&repo_dir, &["commit", "-m", "Commit 3"]);
 
-    let inc = import_from_git_repo_incremental(
-        &repo_dir,
-        &store,
-        DomainId::public(),
-        None,
-        &oid_map,
-    )
-    .expect("incremental import");
+    let inc =
+        import_from_git_repo_incremental(&repo_dir, &store, DomainId::public(), None, &oid_map)
+            .expect("incremental import");
     assert_eq!(inc.imported_commits, 1);
     let head3 = inc.head_changeset.unwrap();
     let cs3 = store.get_changeset(head3).unwrap();
@@ -321,10 +315,7 @@ async fn start_mock_github() -> (String, Arc<Mutex<MockGitHubState>>) {
                     let guard = st.lock().unwrap();
                     match guard.prs.get(&num) {
                         Some(pr) => (StatusCode::OK, Json(json!(pr))),
-                        None => (
-                            StatusCode::NOT_FOUND,
-                            Json(json!({"message": "Not Found"})),
-                        ),
+                        None => (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))),
                     }
                 },
             )
@@ -334,10 +325,7 @@ async fn start_mock_github() -> (String, Arc<Mutex<MockGitHubState>>) {
                  Json(req): Json<UpdatePrRequest>| async move {
                     let mut guard = st.lock().unwrap();
                     let Some(pr) = guard.prs.get_mut(&num) else {
-                        return (
-                            StatusCode::NOT_FOUND,
-                            Json(json!({"message": "Not Found"})),
-                        );
+                        return (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"})));
                     };
                     if let Some(t) = req.title {
                         pr.title = t;
@@ -363,10 +351,7 @@ async fn start_mock_github() -> (String, Arc<Mutex<MockGitHubState>>) {
                  Json(req): Json<MergePrRequest>| async move {
                     let mut guard = st.lock().unwrap();
                     let Some(pr) = guard.prs.get_mut(&num) else {
-                        return (
-                            StatusCode::NOT_FOUND,
-                            Json(json!({"message": "Not Found"})),
-                        );
+                        return (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"})));
                     };
                     pr.state = "closed".into();
                     pr.merged = Some(true);

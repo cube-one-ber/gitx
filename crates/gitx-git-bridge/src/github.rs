@@ -42,7 +42,8 @@ impl GitHubRepoRef {
                 "GitHub repository reference must include non-empty host, owner, and repo".into(),
             ));
         }
-        if owner.contains('/') || repo.contains('/') || owner.contains("..") || repo.contains("..") {
+        if owner.contains('/') || repo.contains('/') || owner.contains("..") || repo.contains("..")
+        {
             return Err(GitxError::GitBridge(format!(
                 "invalid GitHub owner/repo '{owner}/{repo}'"
             )));
@@ -74,9 +75,9 @@ impl GitHubRepoRef {
             let host_port = authority.rsplit('@').next().unwrap_or(authority);
             let host = host_port.split(':').next().unwrap_or(host_port);
             let mut segs = path.split('/').filter(|s| !s.is_empty());
-            let owner = segs.next().ok_or_else(|| {
-                GitxError::GitBridge(format!("GitHub URL '{raw}' missing owner"))
-            })?;
+            let owner = segs
+                .next()
+                .ok_or_else(|| GitxError::GitBridge(format!("GitHub URL '{raw}' missing owner")))?;
             let repo = segs
                 .next()
                 .ok_or_else(|| GitxError::GitBridge(format!("GitHub URL '{raw}' missing repo")))?;
@@ -422,10 +423,9 @@ impl GitHubClient {
             .await
             .map_err(|e| GitxError::GitBridge(format!("GitHub API request failed: {e}")))?;
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| GitxError::GitBridge(format!("failed to read GitHub API response: {e}")))?;
+        let body = resp.text().await.map_err(|e| {
+            GitxError::GitBridge(format!("failed to read GitHub API response: {e}"))
+        })?;
         if !status.is_success() {
             return Err(format_github_api_error(status, &body));
         }
@@ -474,8 +474,11 @@ impl GitHubClient {
         repo: &str,
         number: u64,
     ) -> Result<GitHubPullRequest> {
-        self.send_json(self.request(Method::GET, &format!("/repos/{owner}/{repo}/pulls/{number}")))
-            .await
+        self.send_json(self.request(
+            Method::GET,
+            &format!("/repos/{owner}/{repo}/pulls/{number}"),
+        ))
+        .await
     }
 
     pub async fn create_pull_request(
@@ -598,7 +601,10 @@ impl GitHubClient {
         body: &CreateCommitStatusRequest,
     ) -> Result<GitHubCommitStatus> {
         let req = self
-            .request(Method::POST, &format!("/repos/{owner}/{repo}/statuses/{sha}"))
+            .request(
+                Method::POST,
+                &format!("/repos/{owner}/{repo}/statuses/{sha}"),
+            )
             .json(body);
         self.send_json(req).await
     }
@@ -669,7 +675,11 @@ pub fn render_stack_pr_section(
         entries.len()
     ));
     for e in entries {
-        let marker = if e.pr_number == current_pr { " ◀" } else { "" };
+        let marker = if e.pr_number == current_pr {
+            " ◀"
+        } else {
+            ""
+        };
         out.push_str(&format!(
             "{}. #{} — {} (`{}` → `{}`){}\n",
             e.index, e.pr_number, e.title, e.branch, e.base, marker
