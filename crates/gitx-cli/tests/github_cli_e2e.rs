@@ -38,9 +38,7 @@ fn run_git_ok(dir: &Path, args: &[&str]) -> String {
 
 fn gitx_ok_with_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
     let mut cmd = Command::new(gitx_bin());
-    cmd.args(args)
-        .current_dir(dir)
-        .env("GITX_NO_GH_CLI", "1");
+    cmd.args(args).current_dir(dir).env("GITX_NO_GH_CLI", "1");
     for &(k, v) in envs {
         cmd.env(k, v);
     }
@@ -381,14 +379,21 @@ fn e2e_github_clone_sync_pr_with_why_and_stacked_prs_never_leak_secrets() {
     assert!(auth_out.contains("acme/app"));
 
     // 4. Simulate an upstream teammate pushing a new commit to GitHub `main`, then `gitx gh sync --pull`.
-    fs::write(peer.join("upstream.rs"), "pub fn upstream() -> u32 { 42 }\n").unwrap();
+    fs::write(
+        peer.join("upstream.rs"),
+        "pub fn upstream() -> u32 { 42 }\n",
+    )
+    .unwrap();
     run_git_ok(&peer, &["add", "upstream.rs"]);
     run_git_ok(&peer, &["commit", "-m", "Upstream feature"]);
     run_git_ok(&peer, &["push", "origin", "main"]);
     let upstream_sha = run_git_ok(&peer, &["rev-parse", "HEAD"]);
 
     let pull_out = gitx_ok_with_env(&work, &["gh", "sync", "--pull"], &env_vars);
-    assert!(pull_out.contains("imported 1 new commit(s)"), "pull_out: {pull_out}");
+    assert!(
+        pull_out.contains("imported 1 new commit(s)"),
+        "pull_out: {pull_out}"
+    );
     assert!(pull_out.contains("fast-forwarded"), "pull_out: {pull_out}");
     assert!(work.join("upstream.rs").is_file());
     assert_eq!(run_git_ok(&work, &["rev-parse", "HEAD"]), upstream_sha);
@@ -461,8 +466,14 @@ fn e2e_github_clone_sync_pr_with_why_and_stacked_prs_never_leak_secrets() {
         &remote_bare,
         &["ls-tree", "-r", "--name-only", "refs/heads/feat/greet"],
     );
-    assert!(remote_files.contains("feature.rs"), "remote files: {remote_files}");
-    assert!(!remote_files.contains(".env"), "SECRET LEAKED TO GITHUB: {remote_files}");
+    assert!(
+        remote_files.contains("feature.rs"),
+        "remote files: {remote_files}"
+    );
+    assert!(
+        !remote_files.contains(".env"),
+        "SECRET LEAKED TO GITHUB: {remote_files}"
+    );
     let remote_parent = run_git_ok(&remote_bare, &["rev-parse", "refs/heads/feat/greet^"]);
     assert_eq!(
         remote_parent, upstream_sha,
@@ -474,7 +485,10 @@ fn e2e_github_clone_sync_pr_with_why_and_stacked_prs_never_leak_secrets() {
         let guard = mock_state.lock().unwrap();
         let pr1 = guard.prs.get(&1).unwrap();
         let body = pr1.body.as_deref().unwrap_or("");
-        assert!(body.contains("Public rationale for greet()"), "body: {body}");
+        assert!(
+            body.contains("Public rationale for greet()"),
+            "body: {body}"
+        );
         assert!(
             !body.contains("SECRET INTERNAL NOTE DO NOT LEAK"),
             "PRIVATE CONTEXT LEAKED: {body}"
@@ -532,12 +546,11 @@ fn e2e_github_clone_sync_pr_with_why_and_stacked_prs_never_leak_secrets() {
     fs::write(work.join("step2.rs"), "pub fn step2() {}\n").unwrap();
     gitx_ok_with_env(&work, &["stack", "create", "auth-flow"], &env_vars);
 
-    let stack_out = gitx_ok_with_env(
-        &work,
-        &["gh", "stack", "submit", "auth-flow"],
-        &env_vars,
+    let stack_out = gitx_ok_with_env(&work, &["gh", "stack", "submit", "auth-flow"], &env_vars);
+    assert!(
+        stack_out.contains("Submitted GitX stack 'auth-flow' (2 PR(s))"),
+        "{stack_out}"
     );
-    assert!(stack_out.contains("Submitted GitX stack 'auth-flow' (2 PR(s))"), "{stack_out}");
 
     {
         let guard = mock_state.lock().unwrap();
@@ -561,11 +574,19 @@ fn e2e_github_clone_sync_pr_with_why_and_stacked_prs_never_leak_secrets() {
 
     // Re-running `gitx gh stack submit auth-flow` must update existing PRs #2 & #3 idempotently
     // without creating duplicate PRs #4/#5!
-    gitx_ok_with_env(&work, &["describe", "-m", "Stack step 2 (updated)"], &env_vars);
+    gitx_ok_with_env(
+        &work,
+        &["describe", "-m", "Stack step 2 (updated)"],
+        &env_vars,
+    );
     gitx_ok_with_env(&work, &["gh", "stack", "submit", "auth-flow"], &env_vars);
     {
         let guard = mock_state.lock().unwrap();
-        assert_eq!(guard.prs.len(), 3, "re-submitting stack must not create duplicate PRs");
+        assert_eq!(
+            guard.prs.len(),
+            3,
+            "re-submitting stack must not create duplicate PRs"
+        );
         assert_eq!(guard.prs.get(&3).unwrap().title, "Stack step 2 (updated)");
     }
 

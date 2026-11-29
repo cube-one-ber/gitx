@@ -31,9 +31,7 @@ pub use derived::{
 };
 pub use error::{ApiError, ApiResult};
 pub use fleet_api::{FleetSyncRecord, FleetUploadRequest};
-pub use github_webhook::{
-    GitHubWebhookAck, GitHubWebhookEvent, GitHubWebhookEventsResponse,
-};
+pub use github_webhook::{GitHubWebhookAck, GitHubWebhookEvent, GitHubWebhookEventsResponse};
 pub use grpc::{GitxGrpcService, serve_grpc, serve_grpc_addr};
 pub use outbox::{OutboxEvent, WebhookOutbox};
 pub use queue::{

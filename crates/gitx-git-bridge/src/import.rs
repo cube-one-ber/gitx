@@ -312,9 +312,7 @@ pub fn import_git_ref_incremental(
 
     let (branch, head_oid) = if let Some(explicit_ref) = ref_name {
         let mut r = repo.find_reference(explicit_ref).map_err(|e| {
-            GitxError::GitBridge(format!(
-                "gitoxide failed to find ref '{explicit_ref}': {e}"
-            ))
+            GitxError::GitBridge(format!("gitoxide failed to find ref '{explicit_ref}': {e}"))
         })?;
         let commit = r.peel_to_commit().map_err(|e| {
             GitxError::GitBridge(format!(

@@ -54,7 +54,10 @@ async fn server_verifies_github_webhook_hmac_signatures_and_records_events() {
     let resp_bad = client
         .post(format!("{base}/v1/webhooks/github"))
         .header("X-GitHub-Event", "pull_request")
-        .header("X-Hub-Signature-256", "sha256=0000000000000000000000000000000000000000000000000000000000000000")
+        .header(
+            "X-Hub-Signature-256",
+            "sha256=0000000000000000000000000000000000000000000000000000000000000000",
+        )
         .body(payload.clone())
         .send()
         .await
