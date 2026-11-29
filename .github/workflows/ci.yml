@@ -58,7 +58,7 @@ jobs:
         run: |
           git config --global user.name "GitX CI"
           git config --global user.email "ci@example.invalid"
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --release --locked -p gitx-cli
       - run: target/release/${{ matrix.bin }} --version
         shell: bash
