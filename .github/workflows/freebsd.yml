@@ -1,0 +1,40 @@
+# Builds and tests GitX on FreeBSD inside a VM on a Linux runner (GitHub has no FreeBSD
+# runners). The VM build is slow, so like PhotoCraft it runs nightly and on demand only,
+# and never blocks a pull request.
+name: FreeBSD
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: freebsd-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  freebsd:
+    name: test (freebsd-x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          mem: 8192
+          prepare: pkg install -y rust protobuf git pkgconf
+          run: |
+            git config --global user.name "GitX CI"
+            git config --global user.email "ci@example.invalid"
+            cargo test --workspace --locked
+            cargo build --release --locked -p gitx-cli
+            target/release/gitx --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gitx-freebsd-x86_64
+          path: target/release/gitx
+          if-no-files-found: error
