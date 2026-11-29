@@ -169,6 +169,8 @@ pub struct CowWorkspace {
     root: PathBuf,
     pool_dir: PathBuf,
     tracked_files: BTreeSet<String>,
+    /// Paths this workspace last wrote as executable; see [`keep_recorded_executable_modes`].
+    executable_files: BTreeSet<String>,
     extra_ignores: Vec<String>,
 }
 
@@ -184,6 +186,7 @@ impl CowWorkspace {
             root,
             pool_dir,
             tracked_files: BTreeSet::new(),
+            executable_files: BTreeSet::new(),
             extra_ignores: Vec::new(),
         })
     }
@@ -348,7 +351,10 @@ impl CowWorkspace {
                 results.push((rel_str, target_bytes, FileMode::Symlink));
             } else if ft.is_file() {
                 let data = fs::read(entry.path())?;
-                let mode = detect_file_mode(entry.path())?;
+                let mut mode = detect_file_mode(entry.path())?;
+                if !cfg!(unix) && self.executable_files.contains(&rel_str) {
+                    mode = FileMode::Executable;
+                }
                 results.push((rel_str, data, mode));
             }
         }
@@ -405,6 +411,11 @@ impl WorkspaceBackend for CowWorkspace {
             apply_workspace_permissions(&full, mode)?;
         }
 
+        if mode == FileMode::Executable {
+            self.executable_files.insert(norm.clone());
+        } else {
+            self.executable_files.remove(&norm);
+        }
         self.tracked_files.insert(norm);
         Ok(())
     }
@@ -419,6 +430,7 @@ impl WorkspaceBackend for CowWorkspace {
                 fs::remove_file(&full)?;
                 self.remove_empty_parent_dirs(&full);
                 self.tracked_files.remove(&norm);
+                self.executable_files.remove(&norm);
                 Ok(())
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -464,6 +476,7 @@ impl WorkspaceBackend for CowWorkspace {
 
     fn materialize_tree(&mut self, tree: &DomainTree, store: &dyn ObjectStore) -> Result<()> {
         let mut new_tracked = BTreeSet::new();
+        let mut new_executable = BTreeSet::new();
 
         // Pre-validate that no tree entry writes beneath a symlink entry in the same tree.
         let mut symlink_paths: BTreeSet<String> = BTreeSet::new();
@@ -575,10 +588,23 @@ impl WorkspaceBackend for CowWorkspace {
                 EntryKind::EncryptedSecret { .. } => unreachable!("validated above"),
             }
 
+            if matches!(
+                kind,
+                EntryKind::File {
+                    mode: FileMode::Executable,
+                    ..
+                } | EntryKind::Conflict {
+                    mode: FileMode::Executable,
+                    ..
+                }
+            ) {
+                new_executable.insert(norm.clone());
+            }
             new_tracked.insert(norm);
         }
 
         self.tracked_files = new_tracked;
+        self.executable_files = new_executable;
         Ok(())
     }
 
@@ -710,6 +736,30 @@ pub(crate) fn apply_workspace_permissions(path: &Path, mode: FileMode) -> Result
         }
     }
     Ok(())
+}
+
+/// Windows has no executable bit, so a scan there reports every file as `Regular`. Like Git
+/// with `core.fileMode=false`, keep `Executable` for files the `recorded` tree already marks
+/// executable. Does nothing on Unix, where the filesystem mode is authoritative.
+pub fn keep_recorded_executable_modes(tree: &mut DomainTree, recorded: &DomainTree) {
+    if cfg!(unix) {
+        return;
+    }
+    for (path, kind) in tree.entries.iter_mut() {
+        let recorded_exec = matches!(
+            recorded.entries.get(path),
+            Some(EntryKind::File {
+                mode: FileMode::Executable,
+                ..
+            })
+        );
+        if let EntryKind::File { mode, .. } = kind
+            && *mode == FileMode::Regular
+            && recorded_exec
+        {
+            *mode = FileMode::Executable;
+        }
+    }
 }
 
 pub(crate) fn detect_file_mode(path: &Path) -> Result<FileMode> {

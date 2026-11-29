@@ -16,7 +16,7 @@ pub mod nfs_mount;
 
 pub use backend::{WorkspaceBackend, normalize_rel_path};
 #[cfg(feature = "cow")]
-pub use cow::{CowWorkspace, DEFAULT_IGNORES};
+pub use cow::{CowWorkspace, DEFAULT_IGNORES, keep_recorded_executable_modes};
 #[cfg(feature = "cow")]
 pub use fleet::{
     EncryptedFleetBundle, FLEET_EXCLUDED_DIRS, FleetOverlayBundle, FleetWipSnapshot,
